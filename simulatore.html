@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #1e1e1e; color: #dcddde; padding: 15px; margin: 0; }
+        .card { background: #2f3136; border-radius: 8px; padding: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.2); }
+        h3 { margin-top: 0; color: #fff; border-bottom: 1px solid #4f545c; padding-bottom: 8px; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+        .control-group { margin-bottom: 15px; }
+        label { display: block; font-size: 14px; margin-bottom: 5px; color: #b9bbbe; }
+        input[type="range"] { width: 100%; accent-color: #5865f2; }
+        .value { float: right; font-weight: bold; color: #5865f2; }
+        .status { padding: 10px; border-radius: 4px; font-weight: bold; text-align: center; margin-top: 15px; }
+        .linear { background: rgba(59, 165, 92, 0.2); color: #3ba55d; border: 1px solid #3ba55d; }
+        .saturazione { background: rgba(237, 66, 69, 0.2); color: #ed4245; border: 1px solid #ed4245; }
+        canvas { background: #202225; border-radius: 4px; width: 100%; height: 200px; display: block; margin-top: 10px; }
+        .data-box { background: #202225; padding: 12px; border-radius: 4px; font-family: monospace; font-size: 13px; }
+        .data-row { display: flex; justify-content: space-between; margin-bottom: 4px; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h3>Simulatore Op-Amp Invertente (Oscilloscopio Animato)</h3>
+    <div class="grid">
+        <div>
+            <div class="control-group">
+                <label>Tensione d'Ingresso Ampiezza ($V_{in}$): <span class="value" id="vinVal">2.0 V</span></label>
+                <input type="range" id="vin" min="0.1" max="10" step="0.1" value="2.0">
+            </div>
+            <div class="control-group">
+                <label>Resistenza $R_1$: <span class="value" id="r1Val">2.0 kΩ</span></label>
+                <input type="range" id="r1" min="1" max="10" step="0.5" value="2">
+            </div>
+            <div class="control-group">
+                <label>Resistenza $R_2$ (Retroazione): <span class="value" id="r2Val">6.0 kΩ</span></label>
+                <input type="range" id="r2" min="1" max="20" step="0.5" value="6">
+            </div>
+            <div class="control-group">
+                <label>Alimentazione Saturazione ($\pm V_{cc}$): <span class="value" id="vccVal">9.0 V</span></label>
+                <input type="range" id="vcc" min="3" max="15" step="0.5" value="9">
+            </div>
+        </div>
+        
+        <div>
+            <div class="data-box">
+                <div class="data-row"><span>Guadagno Teorico ($A_v$):</span> <span id="gaugeAv" style="color:#ed4245">-3.00</span></div>
+                <div class="data-row"><span>$V_{out}$ Teorica Picco:</span> <span id="gaugeVoutTeo">6.00 V</span></div>
+                <div class="data-row"><span>$V_{out}$ Reale Picco:</span> <span id="gaugeVoutReale">6.00 V</span></div>
+            </div>
+            <div id="statusBox" class="status linear">OPERAZIONE LINEARE</div>
+            <canvas id="plot"></canvas>
+        </div>
+    </div>
+</div>
+
+<script>
+    const vinSlider = document.getElementById('vin');
+    const r1Slider = document.getElementById('r1');
+    const r2Slider = document.getElementById('r2');
+    const vccSlider = document.getElementById('vcc');
+
+    const canvas = document.getElementById('plot');
+    const ctx = canvas.getContext('2d');
+
+    // Variabile per gestire lo scorrimento del tempo nelle onde
+    let timeOffset = 0;
+
+    function resizeCanvas() {
+        canvas.width = canvas.clientWidth * window.devicePixelRatio;
+        canvas.height = canvas.clientHeight * window.devicePixelRatio;
+        ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+    }
+
+    // Questa funzione aggiorna solo i testi e i calcoli numerici quando muovi i cursori
+    function updateTextAndCalculations() {
+        const vin = parseFloat(vinSlider.value);
+        const r1 = parseFloat(r1Slider.value);
+        const r2 = parseFloat(r2Slider.value);
+        const vcc = parseFloat(vccSlider.value);
+
+        document.getElementById('vinVal').innerText = vin.toFixed(1) + " V";
+        document.getElementById('r1Val').innerText = r1.toFixed(1) + " kΩ";
+        document.getElementById('r2Val').innerText = r2.toFixed(1) + " kΩ";
+        document.getElementById('vccVal').innerText = vcc.toFixed(1) + " V";
+
+        const av = - (r2 / r1);
+        const voutTeo = Math.abs(vin * av);
+        const isSaturated = voutTeo > vcc;
+
+        document.getElementById('gaugeAv').innerText = av.toFixed(2);
+        document.getElementById('gaugeVoutTeo').innerText = (vin * av).toFixed(2) + " V";
+        document.getElementById('gaugeVoutReale').innerText = (isSaturated ? -(vcc * Math.sign(vin*av)) : (vin * av)).toFixed(2) + " V (Picco)";
+
+        const statusBox = document.getElementById('statusBox');
+        if(isSaturated) {
+            statusBox.innerText = "IN SATURAZIONE (CLIPPING)";
+            statusBox.className = "status saturazione";
+        } else {
+            statusBox.innerText = "OPERAZIONE LINEARE";
+            statusBox.className = "status linear";
+        }
+    }
+
+    // Questa funzione ridisegna graficamente lo schermo dell'oscilloscopio
+    function drawGraph() {
+        const vin = parseFloat(vinSlider.value);
+        const r1 = parseFloat(r1Slider.value);
+        const r2 = parseFloat(r2Slider.value);
+        const vcc = parseFloat(vccSlider.value);
+        const av = - (r2 / r1);
+
+        const w = canvas.width / window.devicePixelRatio;
+        const h = canvas.height / window.devicePixelRatio;
+        ctx.clearRect(0, 0, w, h);
+
+        // Assi di riferimento (Massa)
+        ctx.strokeStyle = '#4f545c';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, h/2); ctx.lineTo(w, h/2);
+        ctx.moveTo(w/2, 0); ctx.lineTo(w/2, h);
+        ctx.stroke();
+
+        // Linee tratteggiate di saturazione Vcc
+        ctx.strokeStyle = 'rgba(237, 66, 69, 0.4)';
+        ctx.setLineDash([4, 4]);
+        const scaleY = (h / 2) / 16; 
+        ctx.beginPath();
+        ctx.moveTo(0, h/2 - vcc*scaleY); ctx.lineTo(w, h/2 - vcc*scaleY);
+        ctx.moveTo(0, h/2 + vcc*scaleY); ctx.lineTo(w, h/2 + vcc*scaleY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.lineWidth = 2;
+        
+        // ONDA DI INGRESSO Vin (Gialla) - Include "- timeOffset" per farla muovere
+        ctx.strokeStyle = '#faa61a';
+        ctx.beginPath();
+        for(let x=0; x<w; x++) {
+            let t = (x / w) * 2 * Math.PI * 2; 
+            let y = h/2 - Math.sin(t - timeOffset) * vin * scaleY;
+            if(x===0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // ONDA DI USCITA Vout (Blu con clipping) - Sfasata di 180° dall'ampiezza Av negativa
+        ctx.strokeStyle = '#5865f2';
+        ctx.beginPath();
+        for(let x=0; x<w; x++) {
+            let t = (x / w) * 2 * Math.PI * 2;
+            let voutTeoricoInstant = Math.sin(t - timeOffset) * vin * av; 
+            let voutClamped = Math.max(-vcc, Math.min(vcc, voutTeoricoInstant));
+            let y = h/2 - voutClamped * scaleY;
+            if(x===0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+    }
+
+    // Il loop di animazione a 60 FPS che fa muovere le onde nel tempo
+    function animationLoop() {
+        timeOffset += 0.04; // Modifica questo valore per aumentare o diminuire la velocità del movimento
+        drawGraph();
+        requestAnimationFrame(animationLoop);
+    }
+
+    window.addEventListener('resize', () => { resizeCanvas(); updateTextAndCalculations(); });
+    vinSlider.addEventListener('input', updateTextAndCalculations);
+    r1Slider.addEventListener('input', updateTextAndCalculations);
+    r2Slider.addEventListener('input', updateTextAndCalculations);
+    vccSlider.addEventListener('input', updateTextAndCalculations);
+
+    // Inizializzazione
+    resizeCanvas();
+    updateTextAndCalculations();
+    animationLoop(); // Avvia l'animazione temporale
+</script>
+</body>
+</html>
